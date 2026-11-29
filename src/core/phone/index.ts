@@ -10,6 +10,8 @@ import os from 'node:os';
 import path from 'node:path';
 import type { SettingItem, SettingsPage, SettingsSection } from '../../../shared/protocol';
 import type { KeyValueStore } from '../types';
+import { RemoteDeviceManager } from '../remote/RemoteDeviceManager';
+import { RemoteLogger } from '../remote/RemoteLogger';
 import { announce, type Announcer } from './mdns';
 import { newCode, pcSide, type PcKeys } from './spake';
 import { editKeys, hostKeys, keyFile, keyLine, lanAddresses, sshdHelp, sshdStatus, sshUser, validPhoneKey, windowsNetworkCategory, type SshdInfo } from './sshd';
@@ -280,13 +282,14 @@ export class PhoneAccess {
 
   rootItem(): SettingItem {
     const n = this.phones().length;
+    const isRemote = RemoteDeviceManager.get().getMode() === 'remote';
     return {
       kind: 'page',
       id: 'phone',
-      label: 'Connect phone',
-      icon: 'phone_android',
-      description: 'Use this PC’s agents from the AntiGem app on your phone',
-      badge: this.isPairing() ? 'Pairing…' : n ? `${n} phone${n === 1 ? '' : 's'}` : null,
+      label: 'Connect to remote device',
+      icon: 'devices',
+      description: 'Pair your phone and PC to share agents and chat sessions',
+      badge: isRemote ? 'Using Phone' : this.isPairing() ? 'Pairing…' : n ? `${n} phone${n === 1 ? '' : 's'}` : null,
     };
   }
 
@@ -299,6 +302,57 @@ export class PhoneAccess {
     const addresses = lanAddresses();
     const sections: SettingsSection[] = [];
 
+    // SUBSECTION 1: USE PHONE AGENTS ON THIS PC (Attach to Phone)
+    const remoteMgr = RemoteDeviceManager.get();
+    const isRemoteMode = remoteMgr.getMode() === 'remote';
+    const target = remoteMgr.getTarget();
+
+    const remoteItems: SettingItem[] = [
+      {
+        kind: 'info',
+        id: 'remote.mode.status',
+        label: 'Active agent host',
+        value: isRemoteMode ? `Phone (${target?.name || 'Remote'})` : 'This PC (Local)',
+        tone: isRemoteMode ? 'ok' : 'muted',
+        description: isRemoteMode
+          ? `VS Code is monitoring phone agents on ${target?.addresses[0] || '127.0.0.1'}:${target?.bridgePort || 1244}`
+          : 'Agents run locally on this PC. You can switch to monitor agents running on your phone.',
+      },
+    ];
+
+    if (isRemoteMode) {
+      remoteItems.push({
+        kind: 'button',
+        id: 'remote.disconnect',
+        label: 'Disconnect from phone (Switch back to local PC)',
+        style: 'primary',
+      });
+    } else {
+      remoteItems.push(
+        {
+          kind: 'input',
+          id: 'remote.qr.payload',
+          label: 'Pair phone via QR code / payload',
+          placeholder: 'Paste the phone’s QR payload here or run adb forward',
+          description: 'On phone: open Connect to remote device → Expose phone agents, copy or scan QR code.',
+          value: '',
+        },
+        {
+          kind: 'button',
+          id: 'remote.connect',
+          label: 'Connect to phone agents',
+          style: 'primary',
+        }
+      );
+    }
+    sections.push({
+      id: 'phone.use_phone',
+      title: '1. Use phone agents on this PC',
+      description: 'Monitor and chat with the agents running on your phone from VS Code.',
+      items: remoteItems,
+    });
+
+    // SUBSECTION 2: EXPOSE PC AGENTS TO PHONE (Existing PC Server Flow)
     const pc: SettingItem[] = [
       sshd.running
         ? { kind: 'info', id: 'phone.sshd', label: 'SSH server', value: `Running on port ${sshd.port}`, tone: 'ok', description: sshd.banner || null }
@@ -309,13 +363,12 @@ export class PhoneAccess {
     if (this.network && /public/i.test(this.network)) {
       pc.push({ kind: 'info', id: 'phone.net', label: 'Wi-Fi profile', value: 'Public: Windows blocks the phone. Set this network to Private.', tone: 'warn' });
     }
-    sections.push({ id: 'phone.pc', title: 'This PC', items: pc });
 
     const pair: SettingItem[] = [];
     if (p) {
       const left = Math.max(0, Math.round((p.until - Date.now()) / 1000));
       pair.push(
-        { kind: 'info', id: 'phone.code', label: 'Pairing code', value: `${p.code.slice(0, 3)} ${p.code.slice(3)}`, tone: 'ok', description: 'Type it in the app: Settings › Connect to PC › Add a PC' },
+        { kind: 'info', id: 'phone.code', label: 'Pairing code', value: `${p.code.slice(0, 3)} ${p.code.slice(3)}`, tone: 'ok', description: 'Type it in the app: Settings › Connect to remote device › Add a PC' },
         { kind: 'info', id: 'phone.where', label: 'Address (if the phone does not list this PC)', value: addresses.map((a) => `${a}:${p.port}`).join('  ·  ') || `port ${p.port}`, tone: 'muted' },
         { kind: 'info', id: 'phone.left', label: 'Open for', value: `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`, tone: 'muted' },
         { kind: 'button', id: 'phone.stop', label: 'Stop pairing' },
@@ -329,15 +382,21 @@ export class PhoneAccess {
         label: 'Start pairing',
         style: 'primary',
         disabled: !sshd.running,
-        description: `Shows a code for ${PAIR_MINUTES} minutes and lets phones on this Wi-Fi find this PC`,
+        description: `Shows a 6-digit code for ${PAIR_MINUTES} minutes so your phone can find this PC`,
         confirm: replacing ? `Pairing a new phone replaces ${replacing}: its access to this PC is removed. (Settings below: "Phones allowed".)` : null,
       });
     }
-    sections.push({ id: 'phone.pair', title: 'Pair a phone', description: 'In the AntiGem app: Settings › Connect to PC › turn it on › Add a PC.', items: pair });
+
+    sections.push({
+      id: 'phone.expose_pc',
+      title: '2. Expose PC agents to phone',
+      description: 'Run agents on this PC and use the AntiGem app on your phone as a second screen.',
+      items: [...pc, ...pair],
+    });
 
     sections.push({
       id: 'phone.list',
-      title: '',
+      title: 'Paired phones',
       items: [
         {
           kind: 'list',
@@ -382,10 +441,16 @@ export class PhoneAccess {
         { kind: 'info', id: 'phone.keys', label: 'Keys file', value: this.keyFilePath().path, tone: 'muted' },
       ],
     });
-    return { id: 'phone', title: 'Connect phone', sections };
+    return { id: 'phone', title: 'Connect to remote device', sections };
   }
 
+  private pendingQrPayload = '';
+
   async change(_page: string, id: string, value: unknown): Promise<void> {
+    if (id === 'remote.qr.payload') {
+      this.pendingQrPayload = String(value || '');
+      return;
+    }
     if (id === 'phone.mode') {
       const mode = value === 'several' ? 'several' : 'one';
       const phones = this.phones();
@@ -409,6 +474,24 @@ export class PhoneAccess {
     if (this.busy) return;
     this.busy = true;
     try {
+      if (id === 'remote.disconnect') {
+        RemoteDeviceManager.get().setMode('local');
+        RemoteDeviceManager.get().setTarget(null);
+        await this.d.restartBridge();
+        this.changed();
+        return 'Disconnected from phone. Restored local PC bridge.';
+      }
+      if (id === 'remote.connect') {
+        const payload = this.pendingQrPayload.trim();
+        if (!payload) return 'Please paste a QR code payload or device JSON first.';
+        const target = RemoteDeviceManager.get().parsePayload(payload);
+        if (!target) return 'Invalid QR payload format. Expected JSON with token and ports.';
+        RemoteDeviceManager.get().setTarget(target);
+        RemoteDeviceManager.get().setMode('remote');
+        await this.d.restartBridge();
+        this.changed();
+        return `Connected to phone agents on ${target.addresses[0]}:${target.bridgePort}!`;
+      }
       if (id === 'phone.start') {
         await this.startPairing();
         return 'Pairing is open: type the code in the app';

@@ -5,6 +5,8 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { RemoteDeviceManager } from '../remote/RemoteDeviceManager';
+import { RemoteLogger } from '../remote/RemoteLogger';
 
 export interface BridgeOptions {
   binPath: string;
@@ -26,6 +28,9 @@ export interface BridgeOptions {
   launchedFlags?: { get(): string | undefined; set(flags: string): void };
   logFile: string;
   log: (line: string) => void;
+  /** Remote endpoint configuration if connecting to a phone's bridge */
+  remoteHost?: string;
+  remoteToken?: string;
 }
 
 export interface HubStatus {
@@ -75,14 +80,47 @@ export class BridgeManager {
 
   constructor(public opts: BridgeOptions) {}
 
+  get isRemote(): boolean {
+    return RemoteDeviceManager.get().getMode() === 'remote';
+  }
+
+  get host(): string {
+    const target = RemoteDeviceManager.get().getTarget();
+    if (this.isRemote && target && target.addresses.length > 0) {
+      return target.addresses[0];
+    }
+    return this.opts.remoteHost || '127.0.0.1';
+  }
+
+  get port(): number {
+    const target = RemoteDeviceManager.get().getTarget();
+    if (this.isRemote && target) {
+      return target.bridgePort;
+    }
+    return this.opts.port;
+  }
+
+  get hubPort(): number {
+    const target = RemoteDeviceManager.get().getTarget();
+    if (this.isRemote && target) {
+      return target.hubPort;
+    }
+    return this.opts.hubPort;
+  }
+
   get baseUrl() {
-    return `http://127.0.0.1:${this.opts.port}`;
+    return `http://${this.host}:${this.port}`;
   }
   get hubUrl() {
-    return `http://127.0.0.1:${this.opts.hubPort}`;
+    return `http://${this.host}:${this.hubPort}`;
   }
 
   private readToken(): string {
+    if (this.isRemote) {
+      const target = RemoteDeviceManager.get().getTarget();
+      if (target?.token) return target.token;
+      if (this.opts.remoteToken) return this.opts.remoteToken;
+    }
     try {
       const t = fs.readFileSync(TOKEN_FILE, 'utf8').trim();
       return t.length === TOKEN_LEN ? t : '';
@@ -100,7 +138,7 @@ export class BridgeManager {
 
   /** ws:// URL of a bridge WebSocket route (connect with `authHeaders()`). */
   wsUrl(p: string): string {
-    return `ws://127.0.0.1:${this.opts.port}${p}`;
+    return `ws://${this.host}:${this.port}${p}`;
   }
 
   /** Authenticated request to the bridge. */
@@ -186,6 +224,28 @@ export class BridgeManager {
 
   private async doStart() {
     this.state = 'starting';
+    if (this.isRemote) {
+      RemoteLogger.get().info('BridgeManager', `Attaching to remote bridge on ${this.baseUrl}...`);
+      if (await this.healthy()) {
+        if (await this.authorized()) {
+          this.state = 'running';
+          this.opts.log(`[bridge] attached to remote bridge on ${this.baseUrl}`);
+          RemoteLogger.get().info('BridgeManager', `Successfully attached to remote bridge on ${this.baseUrl}`);
+          return;
+        } else {
+          this.state = 'error';
+          this.lastError = `Remote bridge responded on ${this.baseUrl} but authentication failed. Check pairing token.`;
+          RemoteLogger.get().error('BridgeManager', this.lastError);
+          throw new Error(this.lastError);
+        }
+      } else {
+        this.state = 'error';
+        this.lastError = `Cannot reach remote bridge on ${this.baseUrl}. Make sure device is connected.`;
+        RemoteLogger.get().error('BridgeManager', this.lastError);
+        throw new Error(this.lastError);
+      }
+    }
+
     if (await this.healthy()) {
       if (await this.authorized()) {
         // a bridge whose hub uses another agy history folder (or an older bridge without the setting) is replaced
