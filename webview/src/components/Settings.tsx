@@ -32,6 +32,7 @@ import { fontScale, groupAgentSteps, groupStepsMin, showMessageStats } from '../
 import { GemmyPreview, gemmyEnabled, setGemmyEnabled } from './Gemmy';
 import { renderState } from '../state/render';
 import { DOC_PAGE_PREFIX, DocPage } from './DocPage';
+import jsQR from 'jsqr';
 
 // ------------------------------------------------------------------------------------------------ screen
 
@@ -1002,6 +1003,7 @@ function InfoItem(props: { item: Extract<SettingItem, { kind: 'info' }> }) {
 function ButtonItem(props: { item: Extract<SettingItem, { kind: 'button' }>; pageId: string }) {
   const [confirm, setConfirm] = createSignal(false);
   const [form, setForm] = createSignal(false);
+  const [scanner, setScanner] = createSignal(false);
   // values of a form that still has to be confirmed
   let pending: Record<string, string> | undefined;
   const run = (values?: Record<string, string>) => settingAction(props.pageId, props.item.id, { values });
@@ -1009,6 +1011,10 @@ function ButtonItem(props: { item: Extract<SettingItem, { kind: 'button' }>; pag
   const busyNow = () => isBusy(props.pageId, props.item.id);
   const click = () => {
     pending = undefined;
+    if (props.item.id === 'remote.scan') {
+      setScanner(true);
+      return;
+    }
     if (props.item.form?.length) setForm(true);
     else if (props.item.confirm) setConfirm(true);
     else run();
@@ -1050,6 +1056,87 @@ function ButtonItem(props: { item: Extract<SettingItem, { kind: 'button' }>; pag
           } else run(v);
         }}
       />
+      <Show when={scanner()}>
+        <PhoneQrScanner
+          onClose={() => setScanner(false)}
+          onScanned={(payload) => {
+            setScanner(false);
+            settingAction(props.pageId, 'remote.connect', { values: { payload } });
+          }}
+        />
+      </Show>
+    </div>
+  );
+}
+
+function PhoneQrScanner(props: { onScanned: (payload: string) => void; onClose: () => void }) {
+  const [error, setError] = createSignal('Starting camera…');
+  let video: HTMLVideoElement | undefined;
+  let stream: MediaStream | undefined;
+  let frame = 0;
+  let closed = false;
+
+  const stop = () => {
+    closed = true;
+    cancelAnimationFrame(frame);
+    stream?.getTracks().forEach((track) => track.stop());
+    stream = undefined;
+  };
+  const scan = () => {
+    if (closed || !video || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
+      if (!closed) frame = requestAnimationFrame(scan);
+      return;
+    }
+    const canvas = document.createElement('canvas');
+    const scale = Math.min(1, 960 / video.videoWidth);
+    canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+    canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (ctx) {
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      const result = jsQR(image.data, image.width, image.height, { inversionAttempts: 'dontInvert' });
+      if (result?.data) {
+        stop();
+        props.onScanned(result.data);
+        return;
+      }
+    }
+    frame = requestAnimationFrame(scan);
+  };
+
+  const start = async () => {
+    try {
+      if (!navigator.mediaDevices?.getUserMedia) throw new Error('Camera access is unavailable in this VS Code webview. Use the manual payload field below.');
+      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
+      if (closed) {
+        stream.getTracks().forEach((track) => track.stop());
+        stream = undefined;
+        return;
+      }
+      if (!video) throw new Error('Camera preview could not be opened.');
+      video.srcObject = stream;
+      await video.play();
+      setError('Hold the phone QR code inside the frame.');
+      frame = requestAnimationFrame(scan);
+    } catch (e) {
+      setError(e instanceof Error ? `${e.message} You can still use the manual payload fallback.` : 'Camera could not start. Use the manual payload fallback.');
+    }
+  };
+  onCleanup(stop);
+
+  return (
+    <div class="phone-qr-scrim" role="dialog" aria-modal="true" aria-label="Scan phone pairing QR code">
+      <div class="phone-qr-dialog">
+        <div class="phone-qr-title">Scan phone pairing QR</div>
+        <div class="phone-qr-instructions">Show the QR code from the phone’s “Expose phone agents” section to this camera.</div>
+        <div class="phone-qr-video-wrap">
+          <video ref={(el) => { video = el; void start(); }} muted playsinline />
+          <span class="phone-qr-reticle" />
+        </div>
+        <div class="phone-qr-status" aria-live="polite">{error()}</div>
+        <button class="outlined-btn" onClick={() => { stop(); props.onClose(); }}>Cancel</button>
+      </div>
     </div>
   );
 }

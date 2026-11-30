@@ -330,11 +330,18 @@ export class PhoneAccess {
     } else {
       remoteItems.push(
         {
+          kind: 'button',
+          id: 'remote.scan',
+          label: 'Scan phone pairing QR',
+          style: 'primary',
+          description: 'On the phone open Connect to remote device → Expose phone agents → Show pairing QR code, then scan it here.',
+        },
+        {
           kind: 'text',
           id: 'remote.qr.payload',
-          label: 'Pair phone via QR code / payload',
-          placeholder: 'Paste the phone’s QR payload here or run adb forward',
-          description: 'On phone: open Connect to remote device → Expose phone agents, copy or scan QR code.',
+          label: 'Manual pairing payload (fallback)',
+          placeholder: 'Paste the phone pairing payload here',
+          description: 'Use the QR scanner above for normal pairing. This field is only a fallback.',
           value: this.pendingQrPayload,
           multiline: true,
           rows: 3,

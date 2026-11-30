@@ -69,10 +69,11 @@ jobs:
           target_commitish: ${{ github.sha }}
           name: AntiGem VS Code v${{ steps.version.outputs.version }}
           body: |
-            Phone pairing and remote connection fixes.
+            Phone pairing and QR scanning fixes.
 
             - Build a Windows, macOS, and Linux VSIX with bundled bridge binaries.
-            - Attach to an Android phone with its copied LAN pairing payload.
+            - Scan the Android app's LAN pairing QR code without copying or pasting device JSON.
+            - Keep manual pairing payload entry available as a fallback.
             - Reconnect agent backends and refresh conversations and models after pairing.
           make_latest: true
           files: antigem-vscode-${{ steps.version.outputs.version }}.vsix

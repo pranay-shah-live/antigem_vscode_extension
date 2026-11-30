@@ -1,9 +1,9 @@
 {
   "name": "antigem-vscode-extension",
   "displayName": "AntiGem VSCode Extension",
-  "description": "One chat UI for Antigravity (agy), Claude Code, Codex and OpenCode \u2014 the AntiGem app (VS Code port of the AntiGem Android app: https://github.com/santoshkurmi/antigem), inside VS Code.",
+  "description": "One chat UI for Antigravity (agy), Claude Code, Codex and OpenCode — the AntiGem app (VS Code port of the AntiGem Android app: https://github.com/santoshkurmi/antigem), inside VS Code.",
   "publisher": "santoshkurmi",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "license": "GPL-3.0",
   "private": true,
   "engines": {
@@ -168,7 +168,7 @@
         "antigem.mcpPort": {
           "type": "number",
           "default": 1246,
-          "description": "Port of AntiGem's built-in MCP servers (notes, theme, Jarvis, browser\u2026) on 127.0.0.1."
+          "description": "Port of AntiGem's built-in MCP servers (notes, theme, Jarvis, browser…) on 127.0.0.1."
         }
       }
     },
@@ -218,6 +218,7 @@
     "package:all": "npm run build:all && node scripts/package-all.mjs"
   },
   "dependencies": {
+    "jsqr": "^1.4.0",
     "protobufjs": "^8.8.1",
     "ws": "^8.22.2"
   },
@@ -230,11 +231,11 @@
   },
   "homepage": "https://github.com/santoshkurmi/antigem_vscode_extension#readme",
   "devDependencies": {
-    "@vscode/vsce": "^3.2.1",
     "@material-design-icons/svg": "^0.14.15",
     "@types/node": "^26.6.6",
     "@types/vscode": "^1.90.0",
     "@types/ws": "^8.18.2",
+    "@vscode/vsce": "^3.2.1",
     "esbuild": "^0.28.2",
     "katex": "^0.16.22",
     "mermaid": "^12.3.0",
