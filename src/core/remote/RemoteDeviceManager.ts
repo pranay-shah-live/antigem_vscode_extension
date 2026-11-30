@@ -45,48 +45,4 @@ export class RemoteDeviceManager {
     }
   }
 
-  /** Parses a QR code payload or JSON string for remote device connection */
-  parsePayload(raw: string): RemoteDeviceTarget | null {
-    try {
-      const data = JSON.parse(raw.trim());
-      if (data && (data.bridgePort || data.port)) {
-        const addresses: string[] = Array.isArray(data.addresses)
-          ? data.addresses
-          : data.address
-          ? [data.address]
-          : [];
-        const bridgePort = Number(data.bridgePort || data.port || 1238);
-        const hubPort = Number(data.hubPort || 1239);
-        const token = data.token !== undefined && data.token !== null ? String(data.token).trim() : '';
-        if (!addresses.length || addresses.some((address) => typeof address !== 'string' || !address.trim()) ||
-          !Number.isInteger(bridgePort) || bridgePort < 1 || bridgePort > 65535 ||
-          !Number.isInteger(hubPort) || hubPort < 1 || hubPort > 65535 || !token) return null;
-
-        return {
-          id: data.id || 'remote-phone',
-          name: data.name || 'AntiGem Phone',
-          addresses,
-          bridgePort,
-          hubPort,
-          token,
-        };
-      }
-    } catch (e: any) {
-      this.logger.error('RemoteDeviceManager', `Failed to parse payload: ${e?.message}`);
-    }
-    return null;
-  }
-
-  /** Serializes current host info for QR code generation */
-  serializePayload(target: RemoteDeviceTarget): string {
-    return JSON.stringify({
-      v: 1,
-      id: target.id,
-      name: target.name,
-      addresses: target.addresses,
-      bridgePort: target.bridgePort,
-      hubPort: target.hubPort,
-      token: target.token,
-    });
-  }
 }

@@ -14,6 +14,7 @@ export interface Announcement {
   name: string;
   port: number;
   txt: Record<string, string>;
+  serviceType?: string;
 }
 
 export interface Announcer {
@@ -25,10 +26,11 @@ const onPath = (cmd: string) =>
 
 /** Starts announcing; never throws (the phone can still pair by typing the address). */
 export function announce(a: Announcement, log: (line: string) => void): Announcer {
+  const service = a.serviceType ?? SERVICE;
   const txt = Object.entries(a.txt).map(([k, v]) => `${k}=${v}`);
   const tool =
-    process.platform === 'darwin' ? ['dns-sd', ['-R', a.name, SERVICE, 'local', String(a.port), ...txt]]
-    : process.platform === 'linux' && onPath('avahi-publish-service') ? ['avahi-publish-service', [a.name, SERVICE, String(a.port), ...txt]]
+    process.platform === 'darwin' ? ['dns-sd', ['-R', a.name, service, 'local', String(a.port), ...txt]]
+    : process.platform === 'linux' && onPath('avahi-publish-service') ? ['avahi-publish-service', [a.name, service, String(a.port), ...txt]]
     : null;
   if (tool) {
     try {
@@ -130,9 +132,10 @@ const lanIPv4 = () =>
 
 /** The records of the announcement, and the answer to one mDNS query (null: not about this PC). */
 function zone(a: Announcement, addresses: () => string[]) {
+  const service = a.serviceType ?? SERVICE;
   const host = `antigem-${os.hostname().replace(/\.local$/i, '').replace(/[^A-Za-z0-9-]/g, '-').slice(0, 40) || 'pc'}`;
-  const serviceName = `${SERVICE}.local`;
-  const instanceLabels = [a.name, '_antigem-pc', '_tcp', 'local'];
+  const serviceName = `${service}.local`;
+  const instanceLabels = [a.name, ...service.split('.'), 'local'];
   const instance = instanceLabels.join('.').toLowerCase();
   const hostName = `${host}.local`;
 

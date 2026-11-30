@@ -2,7 +2,7 @@
 // pairs once over the Wi-Fi with a 6-digit code (docs/connect-to-pc-protocol.md: SPAKE2, so nobody on the network can
 // learn or guess it offline); its SSH key is then allowed in this user's authorized_keys, limited to reading the
 // bridge token and tunnels to the bridge and hub ports (plus a shell with "Allow terminal from phone"). Nothing listens
-// on the network except sshd and, only while pairing, the pairing port and its mDNS announcement.
+// on the network except sshd and, only while pairing, the pairing ports and their separate mDNS announcements.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -25,6 +25,7 @@ export interface PairedPhone {
 
 export interface PhoneAccessDeps {
   store: KeyValueStore;
+  secrets: { store(key: string, value: string): Thenable<void>; delete(key: string): Thenable<void> };
   log: (line: string) => void;
   /** The bridge and hub ports the phone tunnels to. */
   ports(): { bridge: number; hub: number };
@@ -44,6 +45,8 @@ export interface PhoneAccessDeps {
 
 const PAIR_MINUTES = 2;
 const MAX_TRIES = 3;
+const PHONE_AGENT_PAIR_PORT = 1251;
+const PHONE_AGENT_SERVICE = '_antigem-phone._tcp';
 const K_PHONES = 'phone.access.phones';
 const K_MODE = 'phone.access.mode';
 const K_TERMINAL = 'phone.access.terminal';
@@ -60,8 +63,21 @@ interface Pairing {
   timer: NodeJS.Timeout;
 }
 
+interface PhoneAgentPairing {
+  code: string;
+  until: number;
+  tries: number;
+  port: number;
+  server: http.Server;
+  mdns: Announcer | null;
+  sessions: Map<string, { keys: PcKeys; phoneId: string; phoneName: string; at: number }>;
+  timer: NodeJS.Timeout;
+}
+
 export class PhoneAccess {
   private pairing: Pairing | null = null;
+  private phoneAgentPairing: PhoneAgentPairing | null = null;
+  private lastPhoneAgent: string | null = null;
   private listeners: (() => void)[] = [];
   private sshd: SshdInfo | null = null;
   private network: string | null = null;
@@ -157,6 +173,128 @@ export class PhoneAccess {
     }
     this.d.log(`[phone] pairing open on port ${port} for ${PAIR_MINUTES} minutes`);
     this.changed();
+  }
+
+  async startPhoneAgentPairing(): Promise<void> {
+    this.stopPhoneAgentPairing(false);
+    const sessions: PhoneAgentPairing['sessions'] = new Map();
+    const server = http.createServer((req, res) => void this.handlePhoneAgentPairing(req, res));
+    const port = await listen(server, PHONE_AGENT_PAIR_PORT, '0.0.0.0');
+    const p: PhoneAgentPairing = {
+      code: newCode(),
+      until: Date.now() + PAIR_MINUTES * 60_000,
+      tries: 0,
+      port,
+      server,
+      mdns: null,
+      sessions,
+      timer: setInterval(() => {
+        if (!this.phoneAgentPairing) return;
+        if (Date.now() > this.phoneAgentPairing.until) this.stopPhoneAgentPairing();
+        else this.changed();
+      }, 5_000),
+    };
+    this.phoneAgentPairing = p;
+    p.mdns = announce({
+      name: `AntiGem ${this.pcName()}`,
+      serviceType: PHONE_AGENT_SERVICE,
+      port,
+      txt: { v: '1', id: this.pcId(), name: this.pcName(), os: process.platform },
+    }, this.d.log);
+    this.d.log(`[phone-host] pairing open on port ${port} for ${PAIR_MINUTES} minutes`);
+    this.changed();
+  }
+
+  stopPhoneAgentPairing(notify = true) {
+    const p = this.phoneAgentPairing;
+    if (!p) return;
+    this.phoneAgentPairing = null;
+    clearInterval(p.timer);
+    p.mdns?.stop();
+    p.server.close();
+    this.d.log('[phone-host] pairing closed');
+    if (notify) this.changed();
+  }
+
+  private async handlePhoneAgentPairing(req: http.IncomingMessage, res: http.ServerResponse) {
+    const send = (status: number, body: unknown) => {
+      res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+      res.end(JSON.stringify(body));
+    };
+    const p = this.phoneAgentPairing;
+    if (!p) return send(404, { error: 'Phone pairing is not open.' });
+    if (Date.now() > p.until) {
+      this.stopPhoneAgentPairing();
+      return send(410, { error: 'The pairing code expired. Start a new one in VS Code.' });
+    }
+    if (req.method !== 'POST') return send(404, { error: 'not found' });
+    let body = '';
+    for await (const chunk of req) {
+      body += chunk;
+      if (body.length > 64_000) return send(413, { error: 'too large' });
+    }
+    let j: Record<string, unknown>;
+    try { j = JSON.parse(body || '{}'); } catch { return send(400, { error: 'bad request' }); }
+    try {
+      if (req.url === '/antigem/phone-host/start') {
+        if (p.tries >= MAX_TRIES) return send(423, { error: 'Too many tries. Start a new pairing code in VS Code.' });
+        p.tries++;
+        const phoneId = String(j.phoneId ?? '');
+        if (!/^[A-Za-z0-9-]{8,64}$/.test(phoneId)) return send(400, { error: 'bad request' });
+        const keys = pcSide(p.code, phoneId, String(j.x ?? ''));
+        const session = crypto.randomUUID();
+        p.sessions.set(session, { keys, phoneId, phoneName: String(j.phoneName ?? 'Phone').slice(0, 60), at: Date.now() });
+        return send(200, { v: 1, session, y: keys.y, confirm: keys.confirm });
+      }
+      if (req.url === '/antigem/phone-host/finish') {
+        const sessionId = String(j.session ?? '');
+        const s = p.sessions.get(sessionId);
+        if (!s || Date.now() - s.at > 120_000) return send(404, { error: 'This pairing attempt expired.' });
+        p.sessions.delete(sessionId);
+        if (!s.keys.phoneConfirmed(String(j.confirm ?? ''))) return send(403, { error: 'Wrong code.' });
+        const phone = JSON.parse(s.keys.openFromPhone(String(j.box ?? '')).toString('utf8')) as {
+          phoneId?: string; phoneName?: string; addresses?: string[]; bridgePort?: number; hubPort?: number; token?: string;
+        };
+        const reportedAddresses = Array.isArray(phone.addresses) ? phone.addresses.filter((x) => typeof x === 'string' && x.trim() && x !== '127.0.0.1') : [];
+        const peerAddress = (req.socket.remoteAddress ?? '').replace(/^::ffff:/, '');
+        const addresses = [...new Set([...(reportedAddresses.includes(peerAddress) ? [peerAddress] : []), ...reportedAddresses])];
+        const bridgePort = Number(phone.bridgePort);
+        const hubPort = Number(phone.hubPort);
+        const token = String(phone.token ?? '').trim();
+        if (phone.phoneId !== s.phoneId || !addresses.length || !Number.isInteger(bridgePort) || bridgePort < 1 || bridgePort > 65535 ||
+            !Number.isInteger(hubPort) || hubPort < 1 || hubPort > 65535 || !token) return send(400, { error: 'The phone pairing details are incomplete.' });
+        const target = {
+          id: s.phoneId,
+          name: String(phone.phoneName ?? s.phoneName).replace(/[\r\n]/g, ' ').slice(0, 60) || 'AntiGem Phone',
+          addresses,
+          bridgePort,
+          hubPort,
+          token,
+        };
+        await this.d.secrets.store('remote.phone.token', token);
+        this.d.store.set('remote.phone.target', { ...target, token: '' });
+        RemoteDeviceManager.get().setTarget(target);
+        RemoteDeviceManager.get().setMode('remote');
+        this.lastPhoneAgent = target.name;
+        this.d.log(`[phone-host] paired ${target.name} at ${addresses[0]}:${bridgePort}`);
+        this.changed();
+        try {
+          await this.d.restartBridge();
+          setTimeout(() => this.stopPhoneAgentPairing(), 300);
+          return send(200, { v: 1, box: s.keys.sealForPhone(Buffer.from(JSON.stringify({ ok: true }), 'utf8')) });
+        } catch (e) {
+          RemoteDeviceManager.get().setMode('local');
+          RemoteDeviceManager.get().setTarget(null);
+          this.d.store.set('remote.phone.target', null);
+          await this.d.secrets.delete('remote.phone.token');
+          return send(500, { error: e instanceof Error ? e.message : 'VS Code could not connect to the phone.' });
+        }
+      }
+      return send(404, { error: 'not found' });
+    } catch (e) {
+      this.d.log(`[phone-host] pairing failed: ${e instanceof Error ? e.message : String(e)}`);
+      return send(400, { error: 'Pairing failed. Check the code and try again.' });
+    }
   }
 
   stopPairing(notify = true) {
@@ -299,6 +437,7 @@ export class PhoneAccess {
     const sshd = this.sshd;
     const phones = this.phones();
     const p = this.isPairing() ? this.pairing : null;
+    const phoneHostPair = this.phoneAgentPairing && this.phoneAgentPairing.until > Date.now() ? this.phoneAgentPairing : null;
     const addresses = lanAddresses();
     const sections: SettingsSection[] = [];
 
@@ -328,40 +467,22 @@ export class PhoneAccess {
         style: 'primary',
       });
     } else {
-      remoteItems.push(
-        {
+      if (phoneHostPair) {
+        const seconds = Math.max(0, Math.round((phoneHostPair.until - Date.now()) / 1000));
+        remoteItems.push(
+          { kind: 'info', id: 'remote.pair.code', label: 'Pairing code', value: `${phoneHostPair.code.slice(0, 3)} ${phoneHostPair.code.slice(3)}`, tone: 'ok', description: 'On your phone: Connect to remote device → Expose phone agents → select this PC and enter this code.' },
+          { kind: 'info', id: 'remote.pair.timer', label: 'Code expires in', value: `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`, tone: 'muted' },
+          { kind: 'button', id: 'remote.pair.stop', label: 'Cancel phone pairing' },
+        );
+      } else {
+        remoteItems.push({
           kind: 'button',
-          id: 'remote.scan',
-          label: 'Scan phone pairing QR',
+          id: 'remote.pair.start',
+          label: 'Pair phone agents',
           style: 'primary',
-          description: 'On the phone open Connect to remote device → Expose phone agents → Show pairing QR code, then scan it here.',
-        },
-        {
-          kind: 'text',
-          id: 'remote.qr.payload',
-          label: 'Manual pairing payload (fallback)',
-          placeholder: 'Paste the phone pairing payload here',
-          description: 'Use the QR scanner above for normal pairing. This field is only a fallback.',
-          value: this.pendingQrPayload,
-          multiline: true,
-          rows: 3,
-        },
-        {
-          kind: 'button',
-          id: 'remote.connect',
-          label: 'Connect to phone agents',
-          style: 'primary',
-          form: [
-            {
-              id: 'payload',
-              kind: 'multiline',
-              label: 'QR code payload or device JSON',
-              placeholder: '{"token": "...", "bridgePort": 1238, "hubPort": 1239, ...}',
-              description: 'Optional if already pasted and saved in the text field above.',
-            },
-          ],
-        }
-      );
+          description: 'Shows a short-lived code. The phone finds this PC on the LAN and exchanges its connection details only after you enter the code there.',
+        });
+      }
     }
     sections.push({
       id: 'phone.use_phone',
@@ -462,13 +583,7 @@ export class PhoneAccess {
     return { id: 'phone', title: 'Connect to remote device', sections };
   }
 
-  private pendingQrPayload = '';
-
   async change(_page: string, id: string, value: unknown): Promise<void> {
-    if (id === 'remote.qr.payload') {
-      this.pendingQrPayload = String(value || '');
-      return;
-    }
     if (id === 'phone.mode') {
       const mode = value === 'several' ? 'several' : 'one';
       const phones = this.phones();
@@ -495,21 +610,19 @@ export class PhoneAccess {
       if (id === 'remote.disconnect') {
         RemoteDeviceManager.get().setMode('local');
         RemoteDeviceManager.get().setTarget(null);
+        this.d.store.set('remote.phone.target', null);
+        await this.d.secrets.delete('remote.phone.token');
         await this.d.restartBridge();
         this.changed();
         return 'Disconnected from phone. Restored local PC bridge.';
       }
-      if (id === 'remote.connect') {
-        const payload = (values?.payload || this.pendingQrPayload || '').trim();
-        if (!payload) return 'Please paste a QR code payload or device JSON first.';
-        const target = RemoteDeviceManager.get().parsePayload(payload);
-        if (!target) return 'Invalid QR payload format. Expected JSON with token and ports.';
-        this.pendingQrPayload = payload;
-        RemoteDeviceManager.get().setTarget(target);
-        RemoteDeviceManager.get().setMode('remote');
-        await this.d.restartBridge();
-        this.changed();
-        return `Connected to phone agents on ${target.addresses[0]}:${target.bridgePort}!`;
+      if (id === 'remote.pair.start') {
+        await this.startPhoneAgentPairing();
+        return 'Pairing code ready. Open Connect to remote device on your phone and select this PC.';
+      }
+      if (id === 'remote.pair.stop') {
+        this.stopPhoneAgentPairing();
+        return 'Phone pairing cancelled.';
       }
       if (id === 'phone.start') {
         await this.startPairing();
@@ -535,6 +648,7 @@ export class PhoneAccess {
 
   dispose() {
     this.stopPairing(false);
+    this.stopPhoneAgentPairing(false);
   }
 }
 

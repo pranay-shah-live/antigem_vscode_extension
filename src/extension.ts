@@ -165,7 +165,7 @@ function selectionChip(ctx: EditorContextView): ChatAttachment | null {
   };
 }
 
-export function activate(context: vscode.ExtensionContext) {
+export async function activate(context: vscode.ExtensionContext) {
   const output = vscode.window.createOutputChannel('AntiGem');
   const log = (line: string) => output.appendLine(`${new Date().toISOString().slice(11, 19)} ${line}`);
   const cfg = () => vscode.workspace.getConfiguration('antigem');
@@ -173,6 +173,12 @@ export function activate(context: vscode.ExtensionContext) {
   const homeDir = () => folders()[0]?.uri.fsPath ?? os.homedir();
 
   const kv = { get: <T,>(k: string) => context.globalState.get<T>(k), set: (k: string, v: unknown) => void context.globalState.update(k, v) };
+  const savedPhoneTarget = kv.get<import('./core/remote/RemoteDeviceManager').RemoteDeviceTarget>('remote.phone.target');
+  const savedPhoneToken = await context.secrets.get('remote.phone.token');
+  if (savedPhoneTarget?.addresses?.length && savedPhoneToken) {
+    RemoteDeviceManager.get().setTarget({ ...savedPhoneTarget, token: savedPhoneToken });
+    RemoteDeviceManager.get().setMode('remote');
+  }
 
   /** The link a notification opens: VS Code comes forward and hands it to the URI handler below (opens the chat). */
   const chatUri = (id: string) => `${vscode.env.uriScheme}://${context.extension.id}/chat?id=${encodeURIComponent(id)}`;
@@ -569,6 +575,7 @@ export function activate(context: vscode.ExtensionContext) {
   host.attachPhone(
     new PhoneAccess({
       store: kv,
+      secrets: context.secrets,
       log,
       ports: () => ({ bridge: bridge.opts.port, hub: bridge.opts.hubPort }),
       restartBridge: async () => {
