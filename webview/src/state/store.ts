@@ -164,6 +164,8 @@ const listeners = {
 
 /** No agents chosen yet (init.firstRun): the first-run agent picker covers the view. */
 export const [firstRun, setFirstRun] = createSignal(false);
+/** Workspace list pushed after reconnecting to a different agent host. */
+export const [projectListUpdate, setProjectListUpdate] = createSignal<ProjectView[] | null>(null);
 
 /** The first-run choice: the agents to run (the host restarts with them and sends the agents again). */
 export function chooseFirstAgents(agents: AgentKind[]) {
@@ -343,6 +345,9 @@ function onHostMessage(msg: HostToView) {
       cb?.(msg.projects);
       break;
     }
+    case 'projectsUpdated':
+      setProjectListUpdate(msg.projects);
+      break;
     case 'folderPicked': {
       const cb = listeners.folder.get(msg.reqId);
       listeners.folder.delete(msg.reqId);

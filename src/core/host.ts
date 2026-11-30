@@ -224,6 +224,10 @@ export class AppHost {
       this.broadcast({ type: 'toast', level: 'info', message: 'Starting AntiGem…' });
     }
     for (const b of this.active()) b.retry();
+    this.broadcast({ type: 'conversations', conversations: this.allConversations() });
+    this.broadcast({ type: 'agents', agents: this.agentStatuses() });
+    for (const b of this.active()) this.broadcast({ type: 'models', state: b.models() });
+    void this.projects().then((projects) => this.broadcast({ type: 'projectsUpdated', projects }));
   }
 
   /** Sends a message to every view. */
@@ -1283,7 +1287,7 @@ export class AppHost {
         } else if (this.jarvis && (msg.page === 'jarvis' || msg.page.startsWith('jarvis.'))) {
           result = await this.jarvis.settings.action(msg.page, msg.id, msg.rowId, msg.actionId, msg.values);
         } else if (this.phone && msg.page === 'phone') {
-          result = await this.phone.action(msg.page, msg.id, msg.rowId, msg.actionId);
+          result = await this.phone.action(msg.page, msg.id, msg.rowId, msg.actionId, msg.values);
         } else if (this.browser && (msg.page === 'browser' || msg.page.startsWith('browser.'))) {
           result = await this.browser.action(msg.page, msg.id, msg.rowId, msg.actionId, msg.values);
         } else if (this.plugins && (msg.page === 'plugins' || msg.page.startsWith('plugins.'))) {

@@ -3,7 +3,7 @@
 import { createEffect, createSignal, For, on, onCleanup, onMount, Show } from 'solid-js';
 import { Portal } from 'solid-js/web';
 import type { ProjectView } from '@shared/protocol';
-import { chooseProject, newChatProjectUri, pickFolder, requestProjects, send, showToast } from '../state/store';
+import { chooseProject, newChatProjectUri, pickFolder, projectListUpdate, requestProjects, send, showToast } from '../state/store';
 import { Icon, IconButton, nextFrame } from '../ui/primitives';
 import { alpha, relativeTime } from '../util/format';
 import { pathBaseName, samePath } from '../util/paths';
@@ -22,6 +22,7 @@ export function ProjectPicker() {
     setProjects(null);
     requestProjects((p) => setProjects(p));
   };
+  createEffect(on(projectListUpdate, (p) => { if (p) setProjects(p); }));
   createEffect(
     on(projectPickerOpen, (o) => {
       clearTimeout(timer);

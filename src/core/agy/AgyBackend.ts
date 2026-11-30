@@ -696,6 +696,7 @@ export class AgyBackend implements AgentBackend {
 
   /** Retry (connection banner / bridge restarted): every stream, the lists and the account are read again. */
   retry() {
+    this.client.setBaseUrl(this.bridge.hubUrl);
     for (const s of this.sessions.values())
       if (s.error) {
         s.error = null;
@@ -752,6 +753,7 @@ export class AgyBackend implements AgentBackend {
       void this.settings.refreshCli();
     }
     try {
+      this.client.setBaseUrl(this.bridge.hubUrl);
       if (this.bridge.state !== 'running') await this.bridge.ensureRunning();
       const hs = await this.bridge.hubStatus();
       this.hubDataDir = hs.dataDir || 'antigravity-cli';

@@ -1676,6 +1676,9 @@ function FormDialog(props: {
                   </div>
                 </Match>
               </Switch>
+              <Show when={f.description}>
+                <div style={{ color: 'var(--muted)', 'font-size': '12px', 'line-height': 1.4, 'margin-top': '4px' }}>{f.description}</div>
+              </Show>
             </div>
           )}
         </For>

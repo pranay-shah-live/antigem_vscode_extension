@@ -380,6 +380,12 @@ export class BridgeManager {
    */
   async restart() {
     this.resume();
+    if (this.isRemote) {
+      // The phone owns this bridge. Reattach without sending /shutdown to its server.
+      this.state = 'stopped';
+      await this.ensureRunning();
+      return;
+    }
     await this.shutdown();
     for (let i = 0; i < 40 && (await this.healthy()); i++) await new Promise((r) => setTimeout(r, 200));
     if (await this.healthy()) throw new Error('The old bridge did not stop (another program on the port?)');

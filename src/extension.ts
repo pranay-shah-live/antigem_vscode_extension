@@ -9,6 +9,7 @@ import { randomBytes } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { AppHost, type Platform, type ViewPort } from './core/host';
 import { PhoneAccess } from './core/phone';
+import { RemoteDeviceManager } from './core/remote/RemoteDeviceManager';
 import { agentFlags, BridgeManager, cliPathArgs } from './core/bridge/BridgeManager';
 import { McpHost } from './core/mcp/server';
 import { NotesStore, notesMcp } from './core/mcp/notes';
@@ -194,8 +195,8 @@ export function activate(context: vscode.ExtensionContext) {
 
   const bridge = new BridgeManager({
     binPath: bridgeBinary(context.extensionPath),
-    port: cfg().get<number>('bridgePort', 1244),
-    hubPort: cfg().get<number>('hubPort', 1245),
+    port: cfg().get<number>('bridgePort', 1238),
+    hubPort: cfg().get<number>('hubPort', 1239),
     workspaceDir: homeDir(),
     extraArgs: () => cliPathArgs(kv.get('cli.paths')),
     agentFlags: () => agentFlags(kv.get<string[]>('agents.enabled')),
@@ -221,7 +222,7 @@ export function activate(context: vscode.ExtensionContext) {
   let terminal: vscode.Terminal | undefined;
 
   const platform: Platform = {
-    workspaceFolders: () => folders().map((f) => ({ name: f.name, uri: f.uri.toString(), path: f.uri.fsPath })),
+    workspaceFolders: () => RemoteDeviceManager.get().getMode() === 'remote' ? [] : folders().map((f) => ({ name: f.name, uri: f.uri.toString(), path: f.uri.fsPath })),
     defaultAgent: () => cfg().get<AgentKind>('defaultAgent', 'AGY'),
     openFile: (p, line) => {
       const file = p.startsWith('file://') ? vscode.Uri.parse(p) : vscode.Uri.file(path.isAbsolute(p) ? p : path.join(homeDir(), p));

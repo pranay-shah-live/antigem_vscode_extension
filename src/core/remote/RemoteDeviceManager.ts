@@ -49,20 +49,26 @@ export class RemoteDeviceManager {
   parsePayload(raw: string): RemoteDeviceTarget | null {
     try {
       const data = JSON.parse(raw.trim());
-      if (data.token && (data.bridgePort || data.port)) {
+      if (data && (data.bridgePort || data.port)) {
         const addresses: string[] = Array.isArray(data.addresses)
           ? data.addresses
           : data.address
           ? [data.address]
-          : ['127.0.0.1'];
+          : [];
+        const bridgePort = Number(data.bridgePort || data.port || 1238);
+        const hubPort = Number(data.hubPort || 1239);
+        const token = data.token !== undefined && data.token !== null ? String(data.token).trim() : '';
+        if (!addresses.length || addresses.some((address) => typeof address !== 'string' || !address.trim()) ||
+          !Number.isInteger(bridgePort) || bridgePort < 1 || bridgePort > 65535 ||
+          !Number.isInteger(hubPort) || hubPort < 1 || hubPort > 65535 || !token) return null;
 
         return {
           id: data.id || 'remote-phone',
           name: data.name || 'AntiGem Phone',
           addresses,
-          bridgePort: Number(data.bridgePort || data.port || 1244),
-          hubPort: Number(data.hubPort || 1245),
-          token: String(data.token).trim(),
+          bridgePort,
+          hubPort,
+          token,
         };
       }
     } catch (e: any) {

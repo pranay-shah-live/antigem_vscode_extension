@@ -259,6 +259,7 @@ export interface SettingListRow {
 export interface SettingFormField {
   id: string;
   label: string;
+  description?: string | null;
   /** checklist: several of `options` ticked; value = the ticked values joined with ",". */
   kind: 'text' | 'multiline' | 'select' | 'toggle' | 'password' | 'checklist';
   placeholder?: string | null;
@@ -1182,6 +1183,8 @@ export type HostToView =
   | { type: 'uiPrefs'; prefs: UiPrefs }
   /** Answer to requestProjects. */
   | { type: 'projects'; reqId: string; projects: ProjectView[] }
+  /** Current workspace list after an agent-host change (such as switching to a phone). */
+  | { type: 'projectsUpdated'; projects: ProjectView[] }
   /** Answer to pickFolder (null = cancelled). The folder is also saved to the project list. */
   | { type: 'folderPicked'; reqId: string; project: ProjectView | null }
   /** The editor's active file / selection changed (null = no text editor). */

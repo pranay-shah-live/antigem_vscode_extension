@@ -315,7 +315,7 @@ export class PhoneAccess {
         value: isRemoteMode ? `Phone (${target?.name || 'Remote'})` : 'This PC (Local)',
         tone: isRemoteMode ? 'ok' : 'muted',
         description: isRemoteMode
-          ? `VS Code is monitoring phone agents on ${target?.addresses[0] || '127.0.0.1'}:${target?.bridgePort || 1244}`
+          ? `VS Code is monitoring phone agents on ${target?.addresses[0] || '127.0.0.1'}:${target?.bridgePort || 1238}`
           : 'Agents run locally on this PC. You can switch to monitor agents running on your phone.',
       },
     ];
@@ -330,18 +330,29 @@ export class PhoneAccess {
     } else {
       remoteItems.push(
         {
-          kind: 'input',
+          kind: 'text',
           id: 'remote.qr.payload',
           label: 'Pair phone via QR code / payload',
           placeholder: 'Paste the phone’s QR payload here or run adb forward',
           description: 'On phone: open Connect to remote device → Expose phone agents, copy or scan QR code.',
-          value: '',
+          value: this.pendingQrPayload,
+          multiline: true,
+          rows: 3,
         },
         {
           kind: 'button',
           id: 'remote.connect',
           label: 'Connect to phone agents',
           style: 'primary',
+          form: [
+            {
+              id: 'payload',
+              kind: 'multiline',
+              label: 'QR code payload or device JSON',
+              placeholder: '{"token": "...", "bridgePort": 1238, "hubPort": 1239, ...}',
+              description: 'Optional if already pasted and saved in the text field above.',
+            },
+          ],
         }
       );
     }
@@ -470,7 +481,7 @@ export class PhoneAccess {
     this.changed();
   }
 
-  async action(_page: string, id: string, rowId?: string, actionId?: string): Promise<string | void> {
+  async action(_page: string, id: string, rowId?: string, actionId?: string, values?: Record<string, string>): Promise<string | void> {
     if (this.busy) return;
     this.busy = true;
     try {
@@ -482,10 +493,11 @@ export class PhoneAccess {
         return 'Disconnected from phone. Restored local PC bridge.';
       }
       if (id === 'remote.connect') {
-        const payload = this.pendingQrPayload.trim();
+        const payload = (values?.payload || this.pendingQrPayload || '').trim();
         if (!payload) return 'Please paste a QR code payload or device JSON first.';
         const target = RemoteDeviceManager.get().parsePayload(payload);
         if (!target) return 'Invalid QR payload format. Expected JSON with token and ports.';
+        this.pendingQrPayload = payload;
         RemoteDeviceManager.get().setTarget(target);
         RemoteDeviceManager.get().setMode('remote');
         await this.d.restartBridge();
